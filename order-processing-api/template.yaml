@@ -1,4 +1,4 @@
-AWSTemplateFormatVersion: '2010-09-09'
+AWSTemplateFormatVersion: 2010-09-09
 Transform: AWS::Serverless-2016-10-31
 Description: Serverless Event-Driven Order Processing API
 
@@ -10,8 +10,10 @@ Globals:
     Tracing: Active
     Environment:
       Variables:
-        ORDERS_TABLE: !Ref OrdersTable
-        SNS_TOPIC_ARN: !Ref OrderCreatedTopic
+        ORDERS_TABLE:
+          Ref: OrdersTable
+        SNS_TOPIC_ARN:
+          Ref: OrderCreatedTopic
         POWERTOOLS_SERVICE_NAME: order-processing-api
         POWERTOOLS_METRICS_NAMESPACE: OrderProcessing
         LOG_LEVEL: INFO
@@ -26,11 +28,11 @@ Parameters:
     Description: Environment name
 
 Resources:
-  # DynamoDB Table
   OrdersTable:
     Type: AWS::DynamoDB::Table
     Properties:
-      TableName: !Sub ${Environment}-orders
+      TableName:
+        "Fn::Sub: ${Environment}-orders"
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: orderId
@@ -57,154 +59,182 @@ Resources:
         StreamViewType: NEW_AND_OLD_IMAGES
       Tags:
         - Key: Environment
-          Value: !Ref Environment
+          Value:
+            "Ref: Environment"
 
-  # SNS Topic
   OrderCreatedTopic:
     Type: AWS::SNS::Topic
     Properties:
-      TopicName: !Sub ${Environment}-order-created
+      TopicName:
+        "Fn::Sub: ${Environment}-order-created"
       Tags:
         - Key: Environment
-          Value: !Ref Environment
+          Value:
+            "Ref: Environment"
 
-  # SQS Queue
   OrderProcessingQueue:
     Type: AWS::SQS::Queue
     Properties:
-      QueueName: !Sub ${Environment}-order-processing
+      QueueName:
+        "Fn::Sub: ${Environment}-order-processing"
       VisibilityTimeout: 180
-      MessageRetentionPeriod: 1209600 # 14 days
+      MessageRetentionPeriod: 1209600
       RedrivePolicy:
-        deadLetterTargetArn: !GetAtt OrderProcessingDLQ.Arn
+        deadLetterTargetArn:
+          Fn::GetAtt:
+            - OrderProcessingDLQ
+            - Arn
         maxReceiveCount: 3
       Tags:
         - Key: Environment
-          Value: !Ref Environment
+          Value:
+            "Ref: Environment"
 
-  # Dead Letter Queue
   OrderProcessingDLQ:
     Type: AWS::SQS::Queue
     Properties:
-      QueueName: !Sub ${Environment}-order-processing-dlq
-      MessageRetentionPeriod: 1209600 # 14 days
+      QueueName:
+        "Fn::Sub: ${Environment}-order-processing-dlq"
+      MessageRetentionPeriod: 1209600
       Tags:
         - Key: Environment
-          Value: !Ref Environment
+          Value:
+            "Ref: Environment"
 
-  # SQS Queue Policy
   OrderProcessingQueuePolicy:
     Type: AWS::SQS::QueuePolicy
     Properties:
       Queues:
-        - !Ref OrderProcessingQueue
+        - "Ref: OrderProcessingQueue"
       PolicyDocument:
         Statement:
           - Effect: Allow
             Principal:
               Service: sns.amazonaws.com
             Action: sqs:SendMessage
-            Resource: !GetAtt OrderProcessingQueue.Arn
+            Resource:
+              Fn::GetAtt:
+                - OrderProcessingQueue
+                - Arn
             Condition:
               ArnEquals:
-                aws:SourceArn: !Ref OrderCreatedTopic
+                aws:SourceArn:
+                  Ref: OrderCreatedTopic
 
-  # SNS Subscription
   OrderProcessingSubscription:
     Type: AWS::SNS::Subscription
     Properties:
       Protocol: sqs
-      TopicArn: !Ref OrderCreatedTopic
-      Endpoint: !GetAtt OrderProcessingQueue.Arn
+      TopicArn:
+        "Ref: OrderCreatedTopic"
+      Endpoint:
+        "Fn::GetAtt:
+          - OrderProcessingQueue
+          - Arn"
       RawMessageDelivery: true
 
-  # API Gateway
   OrderApi:
     Type: AWS::Serverless::Api
     Properties:
-      Name: !Sub ${Environment}-order-api
-      StageName: !Ref Environment
+      Name:
+        "Fn::Sub: ${Environment}-order-api"
+      StageName:
+        Ref: Environment
       TracingEnabled: true
       Cors:
-        AllowMethods: "'GET,POST,OPTIONS'"
-        AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
-        AllowOrigin: "'*'"
+        AllowMethods: '''GET,POST,OPTIONS'''
+        AllowHeaders: '''Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'''
+        AllowOrigin: '''*'''
       MethodSettings:
         - ResourcePath: /*
-          HttpMethod: "*"
+          HttpMethod: '*'
           LoggingLevel: INFO
           DataTraceEnabled: true
           MetricsEnabled: true
 
-  # Order API Lambda
   OrderApiFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub ${Environment}-order-api
+      FunctionName:
+        "Fn::Sub: ${Environment}-order-api"
       CodeUri: src/order_api/
       Handler: app.lambda_handler
       Description: Handles order API requests
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref OrdersTable
+            TableName:
+              Ref: OrdersTable
         - SNSPublishMessagePolicy:
-            TopicName: !GetAtt OrderCreatedTopic.TopicName
+            TopicName:
+              Fn::GetAtt:
+                - OrderCreatedTopic
+                - TopicName
         - CloudWatchPutMetricPolicy: {}
       Environment:
         Variables:
-          QUEUE_URL: !Ref OrderProcessingQueue
+          QUEUE_URL:
+            Ref: OrderProcessingQueue
       Events:
         CreateOrder:
           Type: Api
           Properties:
-            RestApiId: !Ref OrderApi
+            RestApiId:
+              Ref: OrderApi
             Path: /orders
             Method: POST
         GetOrder:
           Type: Api
           Properties:
-            RestApiId: !Ref OrderApi
+            RestApiId:
+              Ref: OrderApi
             Path: /orders/{orderId}
             Method: GET
       AutoPublishAlias: live
       DeploymentPreference:
         Type: Canary10Percent5Minutes
         Alarms:
-          - !Ref OrderApiErrorAlarm
+          - Ref: OrderApiErrorAlarm
 
-  # Worker Lambda
   OrderWorkerFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: !Sub ${Environment}-order-worker
+      FunctionName:
+        "Fn::Sub: ${Environment}-order-worker"
       CodeUri: src/order_worker/
       Handler: app.lambda_handler
       Description: Processes order events asynchronously
       ReservedConcurrentExecutions: 5
       Policies:
         - DynamoDBCrudPolicy:
-            TableName: !Ref OrdersTable
+            TableName:
+              Ref: OrdersTable
         - SQSPollerPolicy:
-            QueueName: !GetAtt OrderProcessingQueue.QueueName
+            QueueName:
+              Fn::GetAtt:
+                - OrderProcessingQueue
+                - QueueName
         - CloudWatchPutMetricPolicy: {}
       Events:
         SQSEvent:
           Type: SQS
           Properties:
-            Queue: !GetAtt OrderProcessingQueue.Arn
+            Queue:
+              Fn::GetAtt:
+                - OrderProcessingQueue
+                - Arn
             BatchSize: 10
             MaximumBatchingWindowInSeconds: 5
       AutoPublishAlias: live
       DeploymentPreference:
         Type: Canary10Percent5Minutes
         Alarms:
-          - !Ref OrderWorkerErrorAlarm
+          - Ref: OrderWorkerErrorAlarm
 
-  # CloudWatch Alarms
   OrderApiErrorAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub ${Environment}-order-api-errors
+      AlarmName:
+        "Fn::Sub: ${Environment}-order-api-errors"
       AlarmDescription: Alert when Order API has high error rate
       MetricName: Errors
       Namespace: AWS/Lambda
@@ -215,12 +245,14 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       Dimensions:
         - Name: FunctionName
-          Value: !Ref OrderApiFunction
+          Value:
+            "Ref: OrderApiFunction"
 
   OrderWorkerErrorAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub ${Environment}-order-worker-errors
+      AlarmName:
+        "Fn::Sub: ${Environment}-order-worker-errors"
       AlarmDescription: Alert when Order Worker has high error rate
       MetricName: Errors
       Namespace: AWS/Lambda
@@ -231,12 +263,14 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       Dimensions:
         - Name: FunctionName
-          Value: !Ref OrderWorkerFunction
+          Value:
+            "Ref: OrderWorkerFunction"
 
   DLQDepthAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub ${Environment}-order-processing-dlq-depth
+      AlarmName:
+        "Fn::Sub: ${Environment}-order-processing-dlq-depth"
       AlarmDescription: Alert when DLQ has messages
       MetricName: ApproximateNumberOfMessagesVisible
       Namespace: AWS/SQS
@@ -247,48 +281,62 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       Dimensions:
         - Name: QueueName
-          Value: !GetAtt OrderProcessingDLQ.QueueName
+          Value:
+            "Fn::GetAtt:
+              - OrderProcessingDLQ
+              - QueueName"
 
-  # CloudWatch Log Groups
   OrderApiLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/${OrderApiFunction}
+      LogGroupName:
+        "Fn::Sub: /aws/lambda/${OrderApiFunction}"
       RetentionInDays: 7
 
   OrderWorkerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/${OrderWorkerFunction}
+      LogGroupName:
+        "Fn::Sub: /aws/lambda/${OrderWorkerFunction}"
       RetentionInDays: 7
 
 Outputs:
   ApiEndpoint:
     Description: API Gateway endpoint URL
-    Value: !Sub https://${OrderApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
+    Value:
+      Fn::Sub: https://${OrderApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
     Export:
-      Name: !Sub ${Environment}-api-endpoint
+      Name:
+        Fn::Sub: ${Environment}-api-endpoint
 
   OrdersTableName:
     Description: DynamoDB Orders table name
-    Value: !Ref OrdersTable
+    Value:
+      Ref: OrdersTable
     Export:
-      Name: !Sub ${Environment}-orders-table
+      Name:
+        Fn::Sub: ${Environment}-orders-table
 
   OrderCreatedTopicArn:
     Description: SNS Topic ARN for order events
-    Value: !Ref OrderCreatedTopic
+    Value:
+      Ref: OrderCreatedTopic
     Export:
-      Name: !Sub ${Environment}-order-topic
+      Name:
+        Fn::Sub: ${Environment}-order-topic
 
   OrderProcessingQueueUrl:
     Description: SQS Queue URL
-    Value: !Ref OrderProcessingQueue
+    Value:
+      Ref: OrderProcessingQueue
     Export:
-      Name: !Sub ${Environment}-queue-url
+      Name:
+        Fn::Sub: ${Environment}-queue-url
 
   OrderProcessingDLQUrl:
     Description: SQS DLQ URL
-    Value: !Ref OrderProcessingDLQ
+    Value:
+      Ref: OrderProcessingDLQ
     Export:
-      Name: !Sub ${Environment}-dlq-url
+      Name:
+        Fn::Sub: ${Environment}-dlq-url
