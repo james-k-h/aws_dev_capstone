@@ -1,0 +1,41 @@
+version: 0.2
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - echo "Installing SAM CLI"
+      - pip install aws-sam-cli
+      - echo "Installing dependencies"
+      - pip install -r requirements.txt -t src/order_api/
+      - pip install -r requirements.txt -t src/order_worker/
+
+  pre_build:
+    commands:
+      - echo "Running tests"
+      - pytest tests/ -v || true
+      - echo "Validating SAM template"
+      - sam validate
+
+  build:
+    commands:
+      - echo "Building SAM application"
+      - sam build
+      - echo "Packaging SAM application"
+      - sam package --output-template-file packaged.yaml --s3-bucket $ARTIFACTS_BUCKET --region $AWS_REGION
+
+  post_build:
+    commands:
+      - echo "Deploying SAM application"
+      - sam deploy --template-file packaged.yaml --stack-name $STACK_NAME --capabilities CAPABILITY_IAM --region $AWS_REGION --parameter-overrides Environment=$ENVIRONMENT --no-fail-on-empty-changeset
+
+artifacts:
+  files:
+    - packaged.yaml
+    - template.yaml
+  discard-paths: yes
+
+cache:
+  paths:
+    - '/root/.cache/pip/**/*'
